@@ -2,9 +2,12 @@ package ui.gui;
 
 import ui.components.*;
 import ui.components.Button;
+import utils.EnemyPaths;
 import utils.ResourceLoader;
 
 import java.awt.*;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.*;
@@ -349,7 +352,7 @@ public class View extends JFrame {
                     drawOnCurrentLevel(model.getCurrentLevelSpawnpoint(),
                             model.getCurrentMap()[model.getCurrentLevelSpawnpoint().x][model.getCurrentLevelSpawnpoint().y]);
                 subPicture = imageLevels.get(model.getCurrentLevel()).getSubimage(getScrollValue(), 0, 640, 320);
-                pictureLevel.setPicture(subPicture);
+                pictureLevel.setPicture(withEnemyPaths(subPicture));
             } else if (getModelState() == 2) {
                 if (checkboxSpawnpointMode.isSelected())
                     drawSpawnpoint(model.getCurrentWarpzoneSpawnpoint());
@@ -357,9 +360,51 @@ public class View extends JFrame {
                     drawOnCurrentLevel(model.getCurrentWarpzoneSpawnpoint(),
                             model.getCurrentMap()[model.getCurrentWarpzoneSpawnpoint().x][model.getCurrentWarpzoneSpawnpoint().y]);
                 subPicture = imageWarpzones.get(model.getCurrentWarpzone()).getSubimage(getScrollValue(), 0, 640, 320);
-                pictureLevel.setPicture(subPicture);
+                pictureLevel.setPicture(withEnemyPaths(subPicture));
             }
         }
+    }
+
+    //DISEGNA IN ROSSO IL PERCORSO DI OGNI NEMICO SULLA PARTE VISIBILE DEL LIVELLO
+    private BufferedImage withEnemyPaths(BufferedImage subPicture) {
+        final int samples = 240;
+        BufferedImage picture;
+        Graphics2D g;
+        Point[][] map;
+        int width;
+
+        picture = new BufferedImage(subPicture.getWidth(), subPicture.getHeight(), BufferedImage.TYPE_INT_RGB);
+        g = picture.createGraphics();
+        g.drawImage(subPicture, 0, 0, null);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Color.RED);
+        g.setStroke(new BasicStroke(2));
+        g.translate(-getScrollValue(), 0);
+
+        map = model.getCurrentMap();
+        width = getModelState() == 1 ? model.getCurrentLevelWidth() : model.getCurrentWarpzoneWidth();
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < 10; y++) {
+                int tileCode = map[x][y].x + 8 * map[x][y].y;
+                if (!EnemyPaths.isEnemy(tileCode))
+                    continue;
+
+                //Nel gioco il nemico parte dal centro del suo tile (32 px per tile, come qui)
+                int enemy = tileCode - EnemyPaths.FIRST_ENEMY_TILE_CODE;
+                double startX = x * 32 + 16, startY = y * 32 + 16;
+                Path2D.Double path = new Path2D.Double();
+                for (int i = 0; i <= samples; i++) {
+                    Point2D.Double offset = EnemyPaths.getOffset(enemy, (double) (i % samples) / samples);
+                    if (i == 0)
+                        path.moveTo(startX + offset.x, startY + offset.y);
+                    else
+                        path.lineTo(startX + offset.x, startY + offset.y);
+                }
+                g.draw(path);
+            }
+        g.dispose();
+
+        return picture;
     }
 
     //DISEGNA UN TILE SULL'IMMAGINE RAFFIGURANTE IL LIVELLO
