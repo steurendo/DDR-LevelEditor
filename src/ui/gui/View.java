@@ -2,12 +2,16 @@ package ui.gui;
 
 import ui.components.*;
 import ui.components.Button;
+import utils.EnemyPaths;
 import utils.ResourceLoader;
 
 import java.awt.*;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.*;
+import java.util.prefs.Preferences;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -348,7 +352,7 @@ public class View extends JFrame {
                     drawOnCurrentLevel(model.getCurrentLevelSpawnpoint(),
                             model.getCurrentMap()[model.getCurrentLevelSpawnpoint().x][model.getCurrentLevelSpawnpoint().y]);
                 subPicture = imageLevels.get(model.getCurrentLevel()).getSubimage(getScrollValue(), 0, 640, 320);
-                pictureLevel.setPicture(subPicture);
+                pictureLevel.setPicture(withEnemyPaths(subPicture));
             } else if (getModelState() == 2) {
                 if (checkboxSpawnpointMode.isSelected())
                     drawSpawnpoint(model.getCurrentWarpzoneSpawnpoint());
@@ -356,9 +360,51 @@ public class View extends JFrame {
                     drawOnCurrentLevel(model.getCurrentWarpzoneSpawnpoint(),
                             model.getCurrentMap()[model.getCurrentWarpzoneSpawnpoint().x][model.getCurrentWarpzoneSpawnpoint().y]);
                 subPicture = imageWarpzones.get(model.getCurrentWarpzone()).getSubimage(getScrollValue(), 0, 640, 320);
-                pictureLevel.setPicture(subPicture);
+                pictureLevel.setPicture(withEnemyPaths(subPicture));
             }
         }
+    }
+
+    //DISEGNA IN ROSSO IL PERCORSO DI OGNI NEMICO SULLA PARTE VISIBILE DEL LIVELLO
+    private BufferedImage withEnemyPaths(BufferedImage subPicture) {
+        final int samples = 240;
+        BufferedImage picture;
+        Graphics2D g;
+        Point[][] map;
+        int width;
+
+        picture = new BufferedImage(subPicture.getWidth(), subPicture.getHeight(), BufferedImage.TYPE_INT_RGB);
+        g = picture.createGraphics();
+        g.drawImage(subPicture, 0, 0, null);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Color.RED);
+        g.setStroke(new BasicStroke(2));
+        g.translate(-getScrollValue(), 0);
+
+        map = model.getCurrentMap();
+        width = getModelState() == 1 ? model.getCurrentLevelWidth() : model.getCurrentWarpzoneWidth();
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < 10; y++) {
+                int tileCode = map[x][y].x + 8 * map[x][y].y;
+                if (!EnemyPaths.isEnemy(tileCode))
+                    continue;
+
+                //Nel gioco il nemico parte dal centro del suo tile (32 px per tile, come qui)
+                int enemy = tileCode - EnemyPaths.FIRST_ENEMY_TILE_CODE;
+                double startX = x * 32 + 16, startY = y * 32 + 16;
+                Path2D.Double path = new Path2D.Double();
+                for (int i = 0; i <= samples; i++) {
+                    Point2D.Double offset = EnemyPaths.getOffset(enemy, (double) (i % samples) / samples);
+                    if (i == 0)
+                        path.moveTo(startX + offset.x, startY + offset.y);
+                    else
+                        path.lineTo(startX + offset.x, startY + offset.y);
+                }
+                g.draw(path);
+            }
+        g.dispose();
+
+        return picture;
     }
 
     //DISEGNA UN TILE SULL'IMMAGINE RAFFIGURANTE IL LIVELLO
@@ -416,43 +462,78 @@ public class View extends JFrame {
         return -1;
     }
 
+    //ULTIMA CARTELLA USATA PER OGNI TIPO DI DIALOG (salvata tra un avvio e l'altro)
+    private static final Preferences PREFERENCES = Preferences.userNodeForPackage(View.class);
+    private static final String DIR_OPEN_PROJECT = "lastDirOpenProject";
+    private static final String DIR_SAVE_PROJECT = "lastDirSaveProject";
+    private static final String DIR_EXPORT_DATA = "lastDirExportData";
+    private static final String DIR_IMPORT_LEVEL = "lastDirImportLevel";
+    private static final String DIR_EXPORT_LEVEL = "lastDirExportLevel";
+
+    //Ultima cartella usata nel contesto indicato; se non c'è (o non esiste più) la cartella di lavoro
+    private static File getLastDirectory(String key) {
+        String path = PREFERENCES.get(key, null);
+        if (path != null && new File(path).isDirectory())
+            return new File(path);
+
+        return new File(System.getProperty("user.dir"));
+    }
+
+    private static void setLastDirectory(String key, File directory) {
+        if (directory != null)
+            PREFERENCES.put(key, directory.getAbsolutePath());
+    }
+
+    //Mostra il dialog nella cartella dell'ultimo uso e, se l'utente conferma, la aggiorna; null se annulla
+    private File chooseFile(JFileChooser fc, boolean save, String key) {
+        fc.setCurrentDirectory(getLastDirectory(key));
+        int result = save ? fc.showSaveDialog(this) : fc.showOpenDialog(this);
+        if (result != JFileChooser.APPROVE_OPTION || fc.getSelectedFile() == null)
+            return null;
+        setLastDirectory(key, fc.getSelectedFile().getAbsoluteFile().getParentFile());
+
+        return fc.getSelectedFile();
+    }
+
     public File askOpenProject() {
         JFileChooser fc;
 
         fc = new JFileChooser();
         fc.setFileFilter(new FileNameExtensionFilter("DDR Project File", "ddp"));
-        fc.setCurrentDirectory(new File(System.getProperty("user.dir")));
-        fc.showOpenDialog(this);
-        if (fc.getSelectedFile() == null)
-            return null;
 
-        return fc.getSelectedFile();
+        return chooseFile(fc, false, DIR_OPEN_PROJECT);
     }
 
     public File askSaveProject() {
         JFileChooser fc;
+        File file;
 
         fc = new JFileChooser();
         fc.setFileFilter(new FileNameExtensionFilter("DDR Project File", "ddp"));
-        fc.setCurrentDirectory(new File(System.getProperty("user.dir")));
-        fc.showSaveDialog(this);
-        if (fc.getSelectedFile() == null)
+        file = chooseFile(fc, true, DIR_SAVE_PROJECT);
+        if (file == null)
             return null;
-        if (!fc.getSelectedFile().getName().endsWith(".ddp"))
-            return new File(fc.getSelectedFile().getAbsolutePath() + ".ddp");
+        if (!file.getName().endsWith(".ddp"))
+            return new File(file.getAbsolutePath() + ".ddp");
 
-        return fc.getSelectedFile();
+        return file;
     }
 
     public File askExportData() {
         JFileChooser fc;
+        File directory;
 
         fc = new JFileChooser();
         fc.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         fc.setAcceptAllFileFilterUsed(false);
-        fc.showOpenDialog(this);
-        if (fc.getSelectedFile() == null)
+        //Si apre nella cartella che contiene l'ultima usata, con quella già selezionata
+        directory = getLastDirectory(DIR_EXPORT_DATA);
+        fc.setCurrentDirectory(directory.getAbsoluteFile().getParentFile());
+        fc.setSelectedFile(directory);
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || fc.getSelectedFile() == null)
             return null;
+        setLastDirectory(DIR_EXPORT_DATA, fc.getSelectedFile());
+
         return new File(fc.getSelectedFile() + "/gamedata.dat");
     }
 
@@ -461,27 +542,23 @@ public class View extends JFrame {
 
         fc = new JFileChooser();
         fc.setFileFilter(new FileNameExtensionFilter("DDR Level File", "ddl"));
-        fc.setCurrentDirectory(new File(System.getProperty("user.dir")));
-        fc.showOpenDialog(this);
-        if (fc.getSelectedFile() == null)
-            return null;
 
-        return fc.getSelectedFile();
+        return chooseFile(fc, false, DIR_IMPORT_LEVEL);
     }
 
     public File askExportLevel() {
         JFileChooser fc;
+        File file;
 
         fc = new JFileChooser();
         fc.setFileFilter(new FileNameExtensionFilter("DDR Level File", "ddl"));
-        fc.setCurrentDirectory(new File(System.getProperty("user.dir")));
-        fc.showSaveDialog(this);
-        if (fc.getSelectedFile() == null)
+        file = chooseFile(fc, true, DIR_EXPORT_LEVEL);
+        if (file == null)
             return null;
-        if (!fc.getSelectedFile().getName().endsWith(".ddl"))
-            return new File(fc.getSelectedFile().getAbsolutePath() + ".ddl");
+        if (!file.getName().endsWith(".ddl"))
+            return new File(file.getAbsolutePath() + ".ddl");
 
-        return fc.getSelectedFile();
+        return file;
     }
 
     //OTTIENE IL VALORE INSERITO IN INPUT PER LA LARGHEZZA
